@@ -4,7 +4,7 @@ Closed-loop calibration for FDM printers with an ordinary flatbed scanner: print
 let a script measure it, change one setting, repeat.
 
 **Work in progress.** These are the scripts and results of our first full pass on one printer (an Ender 3 with a
-Clockwork 2 extruder, Klipper, 0.5 mm nozzle, black PETG). They are not a finished tool yet, and nothing here has
+Clockwork 2 extruder, Klipper, 0.5 mm nozzle, blue PETG). They are not a finished tool yet, and nothing here has
 been tried on a second machine.
 
 ![The combined test sheet as the scanner sees it](docs/img/combined-sheet.jpg)
