@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Рельеф общего листа</title>
+<meta name="claude:search" content="Interactive 3D viewer of a 3D-printed calibration sheet, rebuilt from four flatbed scans: corners that show ringing, flow tiles and retraction ladders. Turn and zoom the sheet, exaggerate its relief, move the light and colour it by height. Dark full-screen page with the sheet in the middle and a control bar below; similar to a height map or terrain viewer.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0c1430;--panel:#141f45;--line:#33427a;--ink:#f1f3fb;--soft:#aeb8dc;--hot:#ff4f8b}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Red Hat Text",system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+header{padding:14px 18px 10px;display:flex;flex-wrap:wrap;gap:2px 22px;align-items:baseline}
+h1{font:700 clamp(21px,3vw,30px)/1.1 "Red Hat Display",system-ui,sans-serif;margin:0}
+header p{margin:0;color:var(--soft);font-size:14px}
+#stage{position:relative;touch-action:none}
+canvas{display:block;width:100%;height:100%;cursor:grab}
+canvas:active{cursor:grabbing}
+#read{position:absolute;left:18px;top:4px;font-size:15px;pointer-events:none;text-shadow:0 1px 4px var(--bg);min-height:44px}
+#read b{font-weight:600}
+#wait{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:var(--soft)}
+#key{position:absolute;right:18px;bottom:10px;font-size:13px;color:var(--soft);width:190px}
+#key i{display:block;height:10px;border-radius:5px;background:linear-gradient(90deg,#2b2f8f,#2c86c9,#5ad1a4,#f4e06b,#f0803c)}
+#key span{display:flex;justify-content:space-between}
+form{background:var(--panel);border-top:1px solid var(--line);padding:10px 18px 12px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
+form div{display:flex;gap:6px;flex-wrap:wrap}
+label.r{display:grid;grid-template-columns:auto auto;gap:0 10px;font-size:14px;flex:1 1 150px;max-width:260px}
+label.r output{justify-self:end;color:var(--soft)}
+label.r input{grid-column:1/-1;width:100%;height:24px;margin:0;accent-color:var(--hot)}
+button,label.c{font:600 14px "Red Hat Text",system-ui,sans-serif;color:var(--ink);background:none;border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 13px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+label.c input{width:18px;height:18px;margin:0;accent-color:var(--hot)}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+@media(max-width:620px){header p{display:none}form{gap:6px 12px;padding:8px 12px}button,label.c{padding:0 10px}#key{width:140px;right:12px}}
+</style>
+</head>
+<body>
+<header><h1>Рельеф общего листа</h1><p>Звон, flow и ретракт, PETG. Мелкий рельеф со сканов, высота блоков из G-code</p></header>
+<div id="stage">
+  <div id="read" aria-live="off"></div>
+  <div id="wait">Загружаю рельеф…</div>
+  <div id="key" hidden><i></i><span><b>−0,1</b><b>1,1 мм</b></span></div>
+</div>
+<form>
+  <label class="r" for="ex">Высота рельефа <output id="exo"></output><input id="ex" type="range" min="1" max="8" step="0.5" value="2"></label>
+  <label class="r" for="az">Свет по кругу <output id="azo"></output><input id="az" type="range" min="0" max="360" step="5" value="125"></label>
+  <div role="group" aria-label="Раскраска"><button type="button" id="m0" aria-pressed="true">Пластик</button><button type="button" id="m1" aria-pressed="false">По высоте</button></div>
+  <div role="group" aria-label="Вид"><button type="button" id="v0">Весь</button><button type="button" id="v1">Сверху</button><button type="button" id="v2">Звон вблизи</button><button type="button" id="v3">Нитки</button><button type="button" id="v4">Flow 0,95</button><button type="button" id="v5">Flow 1,1</button></div>
+</form>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const $ = i => document.getElementById(i), stage = $('stage');
+const ru = (v, d) => v.toFixed(d).replace('.', ',').replace('-', '−');
+
+// Reads a PNG into raw bytes, without colour management
+async function pixels(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ': ' + r.status);
+  const b = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const c = document.createElement('canvas');
+  c.width = b.width; c.height = b.height;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(b, 0, 0);
+  return { w: b.width, h: b.height, d: g.getImageData(0, 0, b.width, b.height).data };
+}
+
+async function start() {
+  const [plate, hp, sp] = await Promise.all([fetch('data/plate.json').then(r => r.json()), pixels('data/height.png'), pixels('data/slope.png')]);
+  const [W, H] = plate.size, pad = plate.pad, step = 0.1;
+  const Hmm = new Float32Array(hp.w * hp.h);
+  for (let i = 0; i < Hmm.length; i++) Hmm[i] = (hp.d[4 * i] * 256 + hp.d[4 * i + 1]) / plate.height.steps - plate.height.zero;
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setClearColor(0x0c1430);
+  stage.prepend(renderer.domElement);
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(35, 1, 0.5, 1500);
+  cam.up.set(0, 0, 1);
+  const ctl = new THREE.OrbitControls(cam, renderer.domElement);
+  Object.assign(ctl, { enableDamping: true, dampingFactor: 0.12, minDistance: 6, maxDistance: 700, maxPolarAngle: 1.5, zoomToCursor: true, screenSpacePanning: false });
+
+  // Grid: one vertex per 0.1 mm on a computer, every second one on a phone
+  const k = Math.min(innerWidth, screen.width) < 700 ? 2 : 1;
+  const nx = Math.floor((hp.w - 1) / k) + 1, ny = Math.floor((hp.h - 1) / k) + 1;
+  const pos = new Float32Array(nx * ny * 3), idx = new Uint32Array((nx - 1) * (ny - 1) * 6);
+  for (let j = 0, p = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    pos[p++] = (i * k + 0.5) * step - pad - W / 2;
+    pos[p++] = H / 2 + pad - (j * k + 0.5) * step;
+    pos[p++] = Hmm[j * k * hp.w + i * k];
+  }
+  for (let j = 0, p = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const a = j * nx + i;
+    idx[p++] = a; idx[p++] = a + nx; idx[p++] = a + 1; idx[p++] = a + 1; idx[p++] = a + nx; idx[p++] = a + nx + 1;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+
+  const slope = new THREE.DataTexture(new Uint8Array(sp.d.buffer), sp.w, sp.h, THREE.RGBAFormat);
+  Object.assign(slope, { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, anisotropy: renderer.capabilities.getMaxAnisotropy(), needsUpdate: true });
+
+  // Marks and lettering lie on the plate as a texture: green = text
+  const mc = document.createElement('canvas'), q = 20;
+  mc.width = Math.round((W + 2 * pad) * q); mc.height = Math.round((H + 2 * pad) * q);
+  const g = mc.getContext('2d'), X = x => (x + pad) * q, Y = y => (H + pad - y) * q;
+  g.fillStyle = '#000'; g.fillRect(0, 0, mc.width, mc.height);
+  g.fillStyle = '#0f0'; g.textBaseline = 'middle'; g.textAlign = 'center';
+  for (const l of plate.labels) { g.font = '600 ' + l.size * q + 'px "Red Hat Text",sans-serif'; g.fillText(l.text, X(l.x), Y(l.y)); }
+  const marks = new THREE.CanvasTexture(mc);
+  marks.anisotropy = slope.anisotropy; marks.flipY = false;
+
+  const c = plate.outline[2][1]; // chamfer of the front right corner
+  const u = { ex: { value: 4 }, slope: { value: slope }, marks: { value: marks }, light: { value: new THREE.Vector3() }, mode: { value: 0 }, size: { value: new THREE.Vector4(W, H, pad, c) } };
+  const mat = new THREE.ShaderMaterial({ uniforms: u, side: THREE.DoubleSide,
+    vertexShader: `uniform float ex; uniform vec4 size; varying vec2 t; varying vec3 w; varying float z;
+      void main(){ z=position.z; t=vec2(position.x+size.x*.5+size.z, size.y*.5+size.z-position.y)/(size.xy+2.*size.z);
+        vec4 p=modelMatrix*vec4(position.xy,position.z*ex,1.); w=p.xyz; gl_Position=projectionMatrix*viewMatrix*p; }`,
+    fragmentShader: `uniform float ex,mode; uniform sampler2D slope,marks; uniform vec3 light; uniform vec4 size; varying vec2 t; varying vec3 w; varying float z;
+      vec3 ramp(float v){ vec3 a=vec3(.17,.18,.56),b=vec3(.17,.53,.79),c=vec3(.35,.82,.64),d=vec3(.96,.88,.42),e=vec3(.94,.5,.24); v=clamp(v,0.,1.)*4.;
+        return v<1.?mix(a,b,v):v<2.?mix(b,c,v-1.):v<3.?mix(c,d,v-2.):mix(d,e,v-3.); }
+      void main(){ vec2 m=w.xy+size.xy*.5;
+        if(m.x<.25||m.y<.25||m.x>size.x-.25||m.y>size.y-.25||(size.x-m.x)+m.y<size.w+.35) discard;
+        vec4 s=texture2D(slope,t), k=texture2D(marks,t);
+        vec3 n=normalize(vec3(-(s.rg*2.-1.)*ex,1.)), v=normalize(cameraPosition-w), h=normalize(light+v);
+        float d=max(dot(n,light),0.), f=max(dot(n,v),0.), sp=pow(max(dot(n,h),0.),38.)*step(.001,d), gap=smoothstep(.05,.62,s.b);
+        vec3 base=mix(vec3(.23,.27,.36),ramp((z+.1)/1.2),mode);
+                vec3 col=base*(.3+.25*f+.95*d)*mix(.35,1.,gap)+vec3(.8,.86,1.)*sp*mix(.42,.16,mode);
+        col=mix(col,vec3(.95,.96,1.),k.g*.9);
+        gl_FragColor=vec4(pow(col,vec3(.8)),1.); }` });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  // The steel sheet under the print
+  const sh = new THREE.Shape(plate.outline.map(([x, y]) => new THREE.Vector2(x - W / 2, y - H / 2)));
+  const body = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.38, bevelEnabled: false }), new THREE.MeshBasicMaterial({ color: 0x1d2745 }));
+  scene.add(body);
+
+  let dirty = 2, fly = null;
+  const view = (x, y, z, tx, ty) => { $('read').textContent = ''; fly = { p: new THREE.Vector3(x, y, z), t: new THREE.Vector3(tx, ty, 0) }; dirty = 2; };
+  const far = () => { const a = stage.clientWidth / stage.clientHeight; return a > 1.35 ? 1 : 1.35 / a; };
+  const near = ([x, y, d0]) => { const d = d0 * Math.sqrt(far()); view(x - W / 2 - d * 0.35, y - H / 2 - d, d * 0.85, x - W / 2, y - H / 2); };
+  const views = [() => view(-50 * far(), -215 * far(), 190 * far(), 0, -2), () => view(0, -1, 318 * far(), 0, 0), ...plate.views.map(v => () => near(v.at))];
+  views.forEach((f, i) => $('v' + i).addEventListener('click', f));
+  ctl.addEventListener('start', () => { fly = null; });
+  ctl.addEventListener('change', () => { dirty = 2; });
+
+  function sync() {
+    const e = +$('ex').value, a = $('az').value * Math.PI / 180;
+    u.ex.value = e; $('exo').textContent = '×' + ru(e, e % 1 ? 1 : 0); $('azo').textContent = $('az').value + '°';
+    u.light.value.set(Math.cos(a) * 0.82, Math.sin(a) * 0.82, 0.57);
+    body.scale.z = e; body.position.z = -0.95 * e;
+    dirty = 2;
+  }
+  for (const i of ['ex', 'az']) $(i).addEventListener('input', sync);
+  [0, 1].forEach(m => $('m' + m).addEventListener('click', () => {
+    u.mode.value = m; $('key').hidden = !m; dirty = 2;
+    [0, 1].forEach(j => $('m' + j).setAttribute('aria-pressed', j === m));
+  }));
+
+  // What lies under the pointer
+  const ray = new THREE.Raycaster(), flat = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hit = new THREE.Vector3();
+  renderer.domElement.addEventListener('pointermove', ev => {
+    const r = renderer.domElement.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2((ev.clientX - r.left) / r.width * 2 - 1, 1 - (ev.clientY - r.top) / r.height * 2), cam);
+    let s = '';
+    if (ray.ray.intersectPlane(flat, hit)) {
+      const x = hit.x + W / 2, y = hit.y + H / 2;
+      if (x > 0 && y > 0 && x < W && y < H) {
+        const z = Hmm[Math.min(hp.h - 1, Math.floor((H + pad - y) / step)) * hp.w + Math.min(hp.w - 1, Math.floor((x + pad) / step))];
+        const l = plate.zones.find(v => x >= v.x[0] && x <= v.x[1] && y >= v.y[0] && y <= v.y[1]);
+        s = `<b>${l ? l.text : 'Лист'}</b><br>высота около ${ru(z, 2)} мм`;
+      }
+    }
+    $('read').innerHTML = s;
+  });
+
+  const ro = new ResizeObserver(() => {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); dirty = 2;
+  });
+  ro.observe(stage);
+  sync(); views[0]();
+  cam.position.copy(fly.p); ctl.target.copy(fly.t); fly = null;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  (function frame() {
+    requestAnimationFrame(frame);
+    if (fly) {
+      cam.position.lerp(fly.p, calm ? 1 : 0.12); ctl.target.lerp(fly.t, calm ? 1 : 0.12); dirty = 2;
+      if (cam.position.distanceTo(fly.p) < 0.05) fly = null;
+    }
+    ctl.update();
+    if (dirty > 0) { dirty--; renderer.render(scene, cam); }
+  })();
+  document.fonts.ready.then(() => { marks.needsUpdate = true; dirty = 2; });
+  $('wait').remove();
+}
+start().catch(e => { $('wait').textContent = 'Не удалось показать рельеф: ' + e.message; });
+}
+</script>
+</body>
+</html>
