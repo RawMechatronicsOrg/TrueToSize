@@ -1,0 +1,12 @@
+{
+  "name": "ender-reborn",
+  "bed": [235, 235],
+  "z_speed": 5,
+  "probe_nozzle_temp": 150,
+  "mesh_command": "BED_MESH_CALIBRATE_BASE",
+  "mesh_profile": "tts_glass",
+  "end_gcode": "PRINT_END",
+  "prime": 5,
+  "pressure_advance": 0.023,
+  "max_accel": 3000
+}

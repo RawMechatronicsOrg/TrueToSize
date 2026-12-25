@@ -11,14 +11,14 @@ not lift the part. The seam is on the back face, away from the measured edges. T
 wider than the others: it tells which end is which.
 
 Writes the G-code, a JSON plan of the teeth and a preview PNG.
-Written for the Klipper printer ender-reborn (cartesian, 0.5 mm nozzle, nozzle-contact probe).
+For Klipper and a 0.5 mm nozzle; set printer.json to your printer first.
 """
 import argparse
 import json
 import math
 from pathlib import Path
 
-from plate_common import Toolpath, bead_area, end_lines, glass_rect, start_lines
+from plate_common import PRINTER, Toolpath, bead_area, end_lines, glass_rect, prime, start_lines
 
 LOOPS = 6
 
@@ -66,7 +66,7 @@ def build(a):
     start_lines(g, a, (x0 - 2, purge_y - 3, x1 + 2, y1 + 2))
     g(f"G0 X{x0:.3f} Y{purge_y:.3f} F{a.travel * 60:.0f}")
     g(f"M109 S{a.temp}")
-    g("G1 E5 F300 ; PRINT_END of the last job pulled 5 mm back")
+    prime(g)
     tp.x, tp.y = x0, purge_y
     tp.layer(h, "purge")
     for px, py in ((x1, purge_y), (x1, purge_y - 1.4), (x0, purge_y - 1.4)):
@@ -96,7 +96,7 @@ def build(a):
                   a.first if n == 1 else a.outer, a.first if n == 1 else a.inner, "first" if n == 1 else "tooth")
     end_lines(tp, a)
 
-    meta = {"sample": "foot_comb", "version": 0, "printer": "ender-reborn", "layer": h, "width": a.width,
+    meta = {"sample": "foot_comb", "version": 0, "printer": PRINTER["name"], "layer": h, "width": a.width,
             "size": [round(total, 3), round(depth, 3), round((a.tooth_layers + a.beam_layers) * h, 3)],
             "tooth_layers": a.tooth_layers, "beam_layers": a.beam_layers, "front_set_back": a.set_back,
             "filament": a.filament, "temp": a.temp, "bed": [a.first_bed, a.bed_after], "pa": a.pa,
@@ -152,10 +152,10 @@ def main():
     p.add_argument("--inner", type=float, default=90.0, help="mm/s")
     p.add_argument("--bridge", type=float, default=25.0, help="mm/s")
     p.add_argument("--max-flow", type=float, default=14.0, help="mm3/s, from the maximum flow test")
-    p.add_argument("--pa", type=float, default=0.023)
-    p.add_argument("--pa-restore", type=float, default=0.023)
+    p.add_argument("--pa", type=float, default=PRINTER["pressure_advance"])
+    p.add_argument("--pa-restore", type=float, default=PRINTER["pressure_advance"])
     p.add_argument("--accel", type=int, default=4000)
-    p.add_argument("--accel-restore", type=int, default=3000)
+    p.add_argument("--accel-restore", type=int, default=PRINTER["max_accel"])
     p.add_argument("--center", type=float, nargs=2, default=(117.5, 117.5))
     p.add_argument("--glass", type=float, nargs=2, default=(215.0, 215.0), help="usable sheet W H, centred on --center")
     p.add_argument("--retract", type=float, default=0.8)

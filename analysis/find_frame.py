@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 folder = Path(sys.argv[1])
-img = cv2.GaussianBlur(cv2.imread(str(folder / "plate.png"), 0).astype(np.float32), (0, 0), 2)
+img = cv2.GaussianBlur(cv2.imread(str(next(folder.glob("plate.*"))), 0).astype(np.float32), (0, 0), 2)
 rough = np.array([[float(v) for v in p.split(",")] for p in sys.argv[2].split()])
 reach = np.arange(-45, 46)
 ridge = np.exp(-(np.arange(-40, 41) / 12.0) ** 4)  # a bright line 0.6 mm wide on a darker ground

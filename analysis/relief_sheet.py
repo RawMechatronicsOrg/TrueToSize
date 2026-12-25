@@ -14,7 +14,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from scipy import fft
 
 from register import PAD, PX, frame_size, to_px
 from relief import integrate, slopes
@@ -27,7 +26,6 @@ def planned(plan, gcode, shape):
     """Height the G-code should leave, mm, drawn line by line."""
     out = np.zeros(shape, np.float32)
     x = y = z = None
-    feed = 0.0
     for l in open(gcode, encoding="ascii"):
         if not re.match("G[01] ", l):
             continue

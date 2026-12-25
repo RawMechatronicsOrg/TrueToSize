@@ -10,14 +10,14 @@ Before each block the nozzle waits beside the plate for its new temperature and 
 there, so the block starts with plastic melted at the right temperature.
 
 Writes the G-code, a JSON plan of every band (for the scan analysis) and a preview PNG.
-Written for the Klipper printer ender-reborn (cartesian, 0.5 mm nozzle, nozzle-contact probe).
+For Klipper and a 0.5 mm nozzle; set printer.json to your printer first.
 """
 import argparse
 import json
 import math
 from pathlib import Path
 
-from plate_common import BED, Z_FEED, Toolpath, bead_area, glass_rect, solid_layer
+from plate_common import BED, PRINTER, Z_FEED, Toolpath, bead_area, end_lines, glass_rect, prime, solid_layer, start_lines
 
 COLUMNS = 2
 
@@ -63,23 +63,10 @@ def build(a):
     g(f"; plate {pw:.1f} x {ph:.1f} mm centred at {cx}, {cy}; glass {a.glass[0]} x {a.glass[1]} mm centred there too")
     g("; prints on the glass: probes the glass, takes a 4x4 mesh over the plate only, ignores the bed mesh")
     g("; PETG CAN TEAR CHIPS OUT OF BARE GLASS: use a layer of glue stick, and let it cool before removing")
-    g("G90")
-    g("M83")
-    g(f"M140 S{a.bed}")
-    g("M104 S150 ; the probe works at 150 C")
-    g(f"M190 S{a.bed}")
-    g(f"G4 P{a.soak * 1000} ; the glass warms up slower than the bed")
-    g("BED_MESH_CLEAR")
-    g("G28")
-    g(f"BED_MESH_CALIBRATE_BASE PROFILE=tts_glass MESH_MIN={x0 - 2:.1f},{purge_end - 2:.1f} "
-      f"MESH_MAX={x1 + 2:.1f},{y1 + 2:.1f} PROBE_COUNT=4,4")
-    g(f"SET_VELOCITY_LIMIT ACCEL={a.accel}")
-    g(f"SET_PRESSURE_ADVANCE ADVANCE={a.pa}")
-    g("M107")
-    g(f"G1 Z3 F{Z_FEED}")
+    start_lines(g, a, (x0 - 2, purge_end - 2, x1 + 2, y1 + 2))
     g(f"G0 X{x0:.3f} Y{purge_ys[0]:.3f} F{a.travel * 60:.0f}")
     g(f"M109 S{a.base_temp}")
-    g("G1 E5 F300 ; PRINT_END of the last job pulled 5 mm back")
+    prime(g)
     tp.x, tp.y = x0, purge_ys[0]
 
     tp.layer(h, "prime and first base layer")
@@ -127,15 +114,10 @@ def build(a):
                           "score_x": [round(bx + a.skip_ends, 3), round(bx + a.length - a.skip_ends, 3)]})
         blocks.append({"temp": temp, "bands": bands})
 
-    g(f"SET_PRESSURE_ADVANCE ADVANCE={a.pa_restore}")
-    g(f"SET_VELOCITY_LIMIT ACCEL={a.accel_restore}")
-    g(pull)
-    g(f"G1 Z{tp.z + 5:.3f} F{Z_FEED}")
-    g("PRINT_END")
-    g(f"; estimated motion time {tp.seconds / 60:.1f} min, without heating and probing")
+    end_lines(tp, a)
 
     meta = {
-        "sample": "temp_flow_plate", "version": 0, "printer": "ender-reborn",
+        "sample": "temp_flow_plate", "version": 0, "printer": PRINTER["name"],
         "plate_polygon": [[round(x, 3), round(y, 3)] for x, y in plate], "layer": h, "width": w,
         "line_pitch": round(pitch, 4), "test_layer_z": round(top, 3), "accel": a.accel, "pa": a.pa,
         "filament": a.filament, "flow_multiplier": a.flow, "blocks": blocks,
@@ -202,10 +184,10 @@ def main():
     p.add_argument("--skip-ends", type=float, default=6.0, help="mm at both ends that are not scored")
     p.add_argument("--band-gap", type=float, default=1.0)
     p.add_argument("--block-gap", type=float, default=8.0)
-    p.add_argument("--pa", type=float, default=0.023)
-    p.add_argument("--pa-restore", type=float, default=0.023)
+    p.add_argument("--pa", type=float, default=PRINTER["pressure_advance"])
+    p.add_argument("--pa-restore", type=float, default=PRINTER["pressure_advance"])
     p.add_argument("--accel", type=int, default=4000)
-    p.add_argument("--accel-restore", type=int, default=3000)
+    p.add_argument("--accel-restore", type=int, default=PRINTER["max_accel"])
     p.add_argument("--max-speed", type=float, default=200.0)
     p.add_argument("--chamfer", type=float, default=4.0)
     p.add_argument("--center", type=float, nargs=2, default=(117.5, 117.5))

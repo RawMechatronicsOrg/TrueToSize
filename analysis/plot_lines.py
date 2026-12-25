@@ -13,7 +13,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from register import PX, to_px
+from register import to_px
 
 TURN = 22.679  # rotation_distance of the extruder: filament moved by one turn of the drive gear, mm
 
@@ -33,21 +33,21 @@ for block in plan["blocks"]:
         a.text(x[0] / 4, yy[0] / 4, f"{q['flow_mm3_s']:g}", color="white", ha="right", va="center", fontsize=8)
     x, yy = to_px(plan, [sum(block["bands"][0]["x"]) / 2], [block["bands"][-1]["y"][1] + 2.2])
     a.text(x[0] / 4, yy[0] / 4, f"{block['temp']} °C", color="white", ha="center", va="center", fontsize=12, weight="bold")
-a.set_title("Красным: линии, где пластика не хватило больше чем на половине длины\nцифры слева: расход, мм³/с", fontsize=11)
+a.set_title("Red: lines short of plastic over more than half of their length\nnumbers on the left: flow, mm³/s", fontsize=11)
 a.axis("off")
 phase = np.array([r["e_mid"] % TURN for r in rows]) / TURN * 360
 bad = 100 * np.array([r["bad"] for r in rows])
 flow = np.array([r["flow"] for r in rows])
 edges = np.linspace(0, 360, 13)
 mid = (edges[:-1] + edges[1:]) / 2
-for sel, color, name in ((flow >= 12, "#e0682e", "12–18 мм³/с"), (flow <= 10, "#3b78c4", "4–10 мм³/с")):
+for sel, color, name in ((flow >= 12, "#e0682e", "12-18 mm³/s"), (flow <= 10, "#3b78c4", "4-10 mm³/s")):
     b.scatter(phase[sel], bad[sel], s=14, color=color, alpha=0.35, linewidths=0)
-    b.plot(mid, [bad[sel & (phase >= p) & (phase < q)].mean() for p, q in zip(edges[:-1], edges[1:])], color=color, lw=2.5, label=f"среднее, {name}")
+    b.plot(mid, [bad[sel & (phase >= p) & (phase < q)].mean() for p, q in zip(edges[:-1], edges[1:])], color=color, lw=2.5, label=f"mean, {name}")
 b.set_xlim(0, 360)
 b.set_xticks(range(0, 361, 45))
-b.set_xlabel("угол ведущей шестерни экструдера, градусы (начало отсчёта условное)")
-b.set_ylabel("доля длины линии с нехваткой пластика, %")
-b.set_title("Каждая точка: одна линия. Провалы собираются в одном секторе оборота")
+b.set_xlabel("angle of the extruder's drive gear, degrees (zero is arbitrary)")
+b.set_ylabel("share of the line short of plastic, %")
+b.set_title("One dot is one line: the faults gather in one part of the turn")
 b.grid(alpha=0.3)
 b.legend(loc="upper center")
 fig.tight_layout()

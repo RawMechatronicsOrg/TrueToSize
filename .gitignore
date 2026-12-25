@@ -3,3 +3,5 @@ __pycache__/
 viewer/data/
 viewer/combo/data/
 .omc/
+examples/**/*.npz
+examples/**/result.png

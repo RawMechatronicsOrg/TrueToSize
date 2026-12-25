@@ -83,7 +83,7 @@ def time_of(s, v, a):
 
 def fit(ts, ys, freqs, zetas):
     """Best common frequency and damping; every speed has its own amplitude, phase and slow drift."""
-    best, score = None, np.zeros((len(freqs), len(zetas)))
+    score = np.zeros((len(freqs), len(zetas)))
     whole = sum((np.asarray(y) ** 2).sum() for y in ys)
     for i, f in enumerate(freqs):
         for j, z in enumerate(zetas):
@@ -133,24 +133,26 @@ def main():
     fig, ax = plt.subplots(2, 2, figsize=(16, 10), gridspec_kw={"width_ratios": [2.2, 1]})
     for row, axis in enumerate(("x", "y")):
         w = waves[axis]
-        good = [q for q in w if q[4] > 0.6]
+        good = [q for q in w if q[4] > 0.6] or w[:1]
         f, z, r2, curve = fit([q[2] for q in good], [q[3] / q[3].std() for q in good], freqs, zetas)
-        print(f"{axis.upper()} axis: {f:.1f} Hz, damping {z:.2f}, explains {100 * r2:.0f} % of {len(good)} waves of {len(w)}")
+        sure = len(good) >= 3 and len({q[1] for q in good}) >= 2
+        print(f"{axis.upper()} axis: " + (f"{f:.1f} Hz, damping {z:.2f}, explains {100 * r2:.0f} % of {len(good)} waves of {len(w)}" if sure
+              else f"NOT RESOLVED, only {len(good)} of {len(w)} waves repeat"))
         for how, v, t, y, agree in w:
             fi, zi, ri, _ = fit([t], [y], freqs, zetas)
             print(f"   {how:9s} {v:4.0f} mm/s: {fi:5.1f} Hz, {v / fi:.2f} mm, damping {zi:.2f}, {100 * ri:3.0f} %; swing {1000 * np.ptp(y):4.0f} um; halves agree {agree:+.2f}" + ("" if agree > 0.6 else "   left out"))
         for k, (how, v, t, y, agree) in enumerate(w):
             ax[row, 0].plot(1000 * t, y / np.ptp(y) + k, lw=1.6, color="#e0682e" if how == "sideways" else "#3b78c4", alpha=1 if agree > 0.6 else 0.3)
-            ax[row, 0].text(252, k, f"{v:.0f} мм/с, {'вбок' if how == 'sideways' else 'толщина'}", va="center", fontsize=9)
-        for k in range(8):
+            ax[row, 0].text(252, k, f"{v:.0f} mm/s, {how}", va="center", fontsize=9)
+        for k in range(8 if sure else 0):
             ax[row, 0].axvline(1000 * k / f, color="k", lw=0.5, alpha=0.25)
         ax[row, 0].set_xlim(0, 300)
         ax[row, 0].set_yticks([])
-        ax[row, 0].set_title(f"Дрожание оси {axis.upper()}: {f:.0f} Гц (серые линии: один период)")
-        ax[row, 0].set_xlabel("время после угла, мс")
+        ax[row, 0].set_title(f"Shaking of the {axis.upper()} axis: " + (f"{f:.0f} Hz (grey lines: one period)" if sure else "not resolved, the waves do not repeat well enough"))
+        ax[row, 0].set_xlabel("time after the corner, ms")
         ax[row, 1].plot(freqs, 100 * curve, color="#e0682e")
-        ax[row, 1].set_title("Насколько одна частота объясняет волны, %")
-        ax[row, 1].set_xlabel("Гц")
+        ax[row, 1].set_title("How much of the waves one frequency explains, %")
+        ax[row, 1].set_xlabel("Hz")
         ax[row, 1].grid(alpha=0.3)
     fig.tight_layout()
     fig.savefig(folder / "ringing.png", dpi=90)

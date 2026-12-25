@@ -1,9 +1,15 @@
-"""Geometry and G-code writing shared by the test plate generators."""
+"""Geometry and G-code writing shared by the test plate generators.
+
+What belongs to one printer (bed size, macros, limits) is in printer.json beside this file.
+"""
+import json
 import math
+from pathlib import Path
 
 FILAMENT_AREA = math.pi * (1.75 / 2) ** 2
-BED = (235.0, 235.0)
-Z_FEED = 300  # max_z_velocity is 5 mm/s
+PRINTER = json.loads(Path(__file__).with_name("printer.json").read_text(encoding="utf-8"))
+BED = tuple(PRINTER["bed"])
+Z_FEED = PRINTER["z_speed"] * 60
 
 
 def bead_area(w, h):
@@ -120,15 +126,16 @@ def glass_rect(a, points):
 
 def start_lines(g, a, mesh):
     """Heat the bed, probe the sheet as it lies now and mesh only the area mesh (x0, y0, x1, y1)."""
+    probe = PRINTER["probe_nozzle_temp"]
     g("G90")
     g("M83")
     g(f"M140 S{a.bed}")
-    g("M104 S150 ; the probe works at 150 C")
+    g(f"M104 S{probe} ; nozzle temperature for probing")
     g(f"M190 S{a.bed}")
     g(f"G4 P{a.soak * 1000}")
     g("BED_MESH_CLEAR")
     g("G28")
-    g(f"BED_MESH_CALIBRATE_BASE PROFILE=tts_glass MESH_MIN={mesh[0]:.1f},{mesh[1]:.1f} "
+    g(f"{PRINTER['mesh_command']} PROFILE={PRINTER['mesh_profile']} MESH_MIN={mesh[0]:.1f},{mesh[1]:.1f} "
       f"MESH_MAX={mesh[2]:.1f},{mesh[3]:.1f} PROBE_COUNT=4,4")
     g(f"SET_VELOCITY_LIMIT ACCEL={a.accel}")
     g(f"SET_PRESSURE_ADVANCE ADVANCE={a.pa}")
@@ -142,5 +149,11 @@ def end_lines(tp, a):
     tp.g(f"SET_VELOCITY_LIMIT ACCEL={a.accel_restore}")
     tp.g(f"G1 E{-a.retract:.3f} F{a.retract_speed * 60:.0f}")
     tp.g(f"G1 Z{tp.z + 5:.3f} F{Z_FEED}")
-    tp.g("PRINT_END")
+    tp.g(PRINTER["end_gcode"])
     tp.g(f"; estimated motion time {tp.seconds / 60:.1f} min, without heating and probing")
+
+
+def prime(g):
+    """Push back what the end macro of the last job pulled out of the melt zone."""
+    if PRINTER["prime"]:
+        g(f"G1 E{PRINTER['prime']:g} F300 ; the end macro of the last job pulled this much back")

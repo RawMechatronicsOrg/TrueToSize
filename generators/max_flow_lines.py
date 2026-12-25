@@ -11,13 +11,13 @@ A thin frame with one cut corner lets the scan be placed on the plan. Lay the sh
 print side down, with the lines along the long side of the scanner.
 
 Writes the G-code, a JSON plan of every line and a preview PNG.
-Written for the Klipper printer ender-reborn (cartesian, 0.5 mm nozzle, nozzle-contact probe).
+For Klipper and a 0.5 mm nozzle; set printer.json to your printer first.
 """
 import argparse
 import json
 from pathlib import Path
 
-from plate_common import BED, Z_FEED, Toolpath, bead_area, end_lines, glass_rect, start_lines
+from plate_common import BED, PRINTER, Z_FEED, Toolpath, bead_area, end_lines, glass_rect, prime, start_lines
 
 
 def build(a):
@@ -59,7 +59,7 @@ def build(a):
             g(f"G1 Z3 F{Z_FEED}")
         g(f"G0 X{x0:.3f} Y{purge_ys[i]:.3f} F{a.travel * 60:.0f}")
         g(f"M109 S{temp}")
-        g(push if i else "G1 E5 F300 ; PRINT_END of the last job pulled 5 mm back")
+        g(push) if i else prime(g)
         tp.x, tp.y = x0, purge_ys[i]
         tp.layer(h, "purge")
         for x, y in ((x1, purge_ys[i]), (x1, purge_ys[i] - 1.4), (x0, purge_ys[i] - 1.4)):
@@ -86,7 +86,7 @@ def build(a):
 
     end_lines(tp, a)
 
-    meta = {"sample": "max_flow_lines", "version": 0, "printer": "ender-reborn",
+    meta = {"sample": "max_flow_lines", "version": 0, "printer": PRINTER["name"],
             "plate_polygon": [[round(x, 3), round(y, 3)] for x, y in frame], "layer": h, "width": w,
             "line_pitch": a.pitch, "accel": a.accel, "pa": a.pa, "filament": a.filament,
             "flow_multiplier": a.flow, "skip_ends": a.skip_ends, "lines": lines}
@@ -141,10 +141,10 @@ def main():
     p.add_argument("--level-gap", type=float, default=1.95, help="under 2 mm, so that the move does not retract")
     p.add_argument("--block-gap", type=float, default=6.0)
     p.add_argument("--skip-ends", type=float, default=10.0, help="mm at both ends that are not scored")
-    p.add_argument("--pa", type=float, default=0.023)
-    p.add_argument("--pa-restore", type=float, default=0.023)
+    p.add_argument("--pa", type=float, default=PRINTER["pressure_advance"])
+    p.add_argument("--pa-restore", type=float, default=PRINTER["pressure_advance"])
     p.add_argument("--accel", type=int, default=4000)
-    p.add_argument("--accel-restore", type=int, default=3000)
+    p.add_argument("--accel-restore", type=int, default=PRINTER["max_accel"])
     p.add_argument("--max-speed", type=float, default=200.0)
     p.add_argument("--chamfer", type=float, default=6.0)
     p.add_argument("--center", type=float, nargs=2, default=(117.5, 117.5))

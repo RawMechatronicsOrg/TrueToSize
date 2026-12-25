@@ -24,7 +24,7 @@ def main():
     off = np.arange(-1.3, 1.301, 0.02)
     table = {}
     for row in r["rows"]:
-        strings, start, end = [], [], []
+        strings = []
         for j, x in enumerate(row["x"]):
             for k, img, A in views[:2]:
                 # the dash itself tells where the row really lies

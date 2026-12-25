@@ -19,14 +19,14 @@ Dashes and corners start and end on lines printed before them, so that their end
 
 Scan twice, print side down, turning the sheet by 90 degrees: each set of legs has to lie along the
 carriage once. Writes the G-code, a JSON plan and a preview PNG.
-Written for the Klipper printer ender-reborn (cartesian, 0.5 mm nozzle, nozzle-contact probe).
+For Klipper and a 0.5 mm nozzle; set printer.json to your printer first.
 """
 import argparse
 import json
 import math
 from pathlib import Path
 
-from plate_common import BED, Toolpath, bead_area, end_lines, glass_rect, offset_convex, span, start_lines
+from plate_common import PRINTER, Toolpath, bead_area, end_lines, glass_rect, offset_convex, prime, span, start_lines
 
 RING_W, RING_H = 0.5, 0.2  # thin lines, so that the fastest stays under the flow limit
 W, H = 0.56, 0.25          # lines of the tiles and dashes, as in the slicer profile
@@ -97,7 +97,7 @@ def build(a):
     start_lines(g, a, (x0 - 2, purge_y - 3, x1 + 2, y1 + 2))
     g(f"G0 X{x0:.3f} Y{purge_y:.3f} F{a.travel * 60:.0f}")
     g(f"M109 S{a.temp}")
-    g("G1 E5 F300 ; PRINT_END of the last job pulled 5 mm back")
+    prime(g)
     tp.x, tp.y = x0, purge_y
     tp.layer(FRAME_H, "purge and frame")
     for x, y in ((x1, purge_y), (x1, purge_y - 1.4), (x0, purge_y - 1.4)):
@@ -166,7 +166,7 @@ def build(a):
     a.flow = 1.0
     end_lines(tp, a)
 
-    meta = {"sample": "combo_sheet", "version": 0, "printer": "ender-reborn", "filament": a.filament, "temp": a.temp,
+    meta = {"sample": "combo_sheet", "version": 0, "printer": PRINTER["name"], "filament": a.filament, "temp": a.temp,
             "plate_polygon": [[round(x, 3), round(y, 3)] for x, y in frame], "pa": a.pa, "accel": a.accel,
             "ringing": {"width": RING_W, "layer": RING_H, "lines": ringing},
             "retraction": {"width": W, "layer": H, "dash": a.dash, "jump": a.jump, "anchor_inset": inset, "speed": a.retract_speed, "rows": retraction},
@@ -230,10 +230,10 @@ def main():
     p.add_argument("--fill", type=float, default=80.0, help="mm/s, between the first and the top layer")
     p.add_argument("--top", type=float, default=50.0, help="mm/s, as in the slicer profile")
     p.add_argument("--max-flow", type=float, default=14.0, help="mm3/s, from the maximum flow test")
-    p.add_argument("--pa", type=float, default=0.023)
-    p.add_argument("--pa-restore", type=float, default=0.023)
+    p.add_argument("--pa", type=float, default=PRINTER["pressure_advance"])
+    p.add_argument("--pa-restore", type=float, default=PRINTER["pressure_advance"])
     p.add_argument("--accel", type=int, default=4000)
-    p.add_argument("--accel-restore", type=int, default=3000)
+    p.add_argument("--accel-restore", type=int, default=PRINTER["max_accel"])
     p.add_argument("--chamfer", type=float, default=6.0)
     p.add_argument("--center", type=float, nargs=2, default=(117.5, 117.5))
     p.add_argument("--glass", type=float, nargs=2, default=(215.0, 215.0), help="usable sheet W H, centred on --center")

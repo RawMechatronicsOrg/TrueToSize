@@ -45,7 +45,7 @@ def filament_starts(gcode):
 
 def measure(folder, plan, skip):
     """Width along every line, mm, every 0.1 mm in the direction of printing, without skip mm at the ends."""
-    img = cv2.GaussianBlur(cv2.imread(str(folder / "plate.png"), 0).astype(np.float32), (0, 0), sigmaX=3, sigmaY=0.8)
+    img = cv2.GaussianBlur(cv2.imread(str(next(folder.glob("plate.*"))), 0).astype(np.float32), (0, 0), sigmaX=3, sigmaY=0.8)
     xs, ys = zip(*plan["plate_polygon"])
     x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
     corners = np.float32(json.loads((folder / "frame.json").read_text()))  # BL, TL, TR, BR
