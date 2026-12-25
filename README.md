@@ -95,3 +95,7 @@ that exist only on our printer.
 | `docs/` | How to repeat it; in Russian: the [extruder check](docs/workflows/extruder-check.ru.md) and an [almanac of FDM calibrations](docs/calibration-almanac.ru.md) with its [sources](docs/research-notes/) |
 
 The idea of rebuilding relief from four flatbed scans comes from LUMEN-PS by Giorgi Samukashvili.
+
+## License
+
+[MIT](LICENSE)
