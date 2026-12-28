@@ -108,7 +108,7 @@ def fetch(ip, serial, code, nozzle, ctx, timeout):
     try:
         import paho.mqtt.client as mqtt
     except ImportError:
-        raise SystemExit("this needs paho-mqtt: pip install -r requirements.txt")
+        raise SystemExit("this needs paho-mqtt: pip install -r requirements-bambu.txt")
     reply, problem = {}, []
     request = {"print": {"command": "extrusion_cali_get", "sequence_id": "1",
                          "filament_id": "", "nozzle_diameter": nozzle}}
