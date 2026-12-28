@@ -9,6 +9,8 @@ been tried on a second machine.
 
 ![The combined test sheet as the scanner sees it](docs/img/combined-sheet.jpg)
 
+The repository also holds a second tool for 3D printing, which needs no scanner: [Print Orientation](#print-orientation).
+
 ## Why a scanner
 
 A 1200 dpi scan has a pixel of 21 µm. A line printed straight on the sheet has its height set by the nozzle, so its
@@ -84,6 +86,19 @@ that exist only on our printer.
 - **Elephant foot** was about 0.26 mm per side, but measured before the beam was corrected.
 - **3D relief.** Fine shape is measured. For the combined sheet the heights of whole blocks come from the G-code.
 
+## Print Orientation
+
+[`print-orientation/`](print-orientation/) answers another question: which way up should a part be printed? It takes an STL file, the faces where
+the part is held and loaded, and the direction of the force. For every position it works out how hard the load pulls the layers apart and how
+much support the part takes, and offers the best trade-offs. It is a calculation: no part has been tested to failure yet.
+
+```
+cd print-orientation
+python orient.py examples/hook.json
+```
+
+![A hook in the three offered positions](print-orientation/docs/hook-ways.png)
+
 ## What is where
 
 | Folder | Contents |
@@ -91,6 +106,7 @@ that exist only on our printer.
 | `generators/` | Scripts that write the G-code, a JSON plan of every line and a preview |
 | `analysis/` | Scripts that measure the scans |
 | `viewer/` | Pages that show the relief in 3D (interface in Russian) |
+| `print-orientation/` | A separate tool: which way up to print a part, by the strength of its layers and the supports it takes |
 | `examples/` | One scan to try the analysis on |
 | `docs/` | How to repeat it; in Russian: the [extruder check](docs/workflows/extruder-check.ru.md) and an [almanac of FDM calibrations](docs/calibration-almanac.ru.md) with its [sources](docs/research-notes/) |
 
