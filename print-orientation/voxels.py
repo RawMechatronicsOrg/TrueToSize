@@ -2,9 +2,14 @@
 import numpy as np
 from scipy import ndimage
 
-VOXELS, FINEST = 300_000, 0.4  # voxels in the bounding box, and the least side of one, mm
+from mesh import PartError, facing, finer
+
+BOX, FULL = 700_000, 120_000   # voxels in the box round the part and in the part, about
+LONGEST, FINEST = 400, 0.4     # most voxels along one side of the box, and the least side of one, mm
+MOST, FEWEST = 20_000_000, 200 # more voxels do not fit into the memory, with fewer nothing can be said
 CUT = 4                        # samples of a voxel along each axis
 LITTLE = 0.05                  # least share of plastic in a voxel that has any
+WALL = 3                       # voxels: a thinner wall does not bend as it should
 
 
 def spread(count):
@@ -45,13 +50,16 @@ def inside(t, n):
 
 class Voxels:
     """lo, h: corner of the grid and side of a voxel, mm; share: how much of each voxel is plastic; doubt: how much of the part is uncertain
-    because the mesh is not closed."""
+    because the mesh is not closed; thin: how much of the surface belongs to walls thinner than WALL voxels."""
 
     def __init__(self, mesh, h=None):
         p = mesh.t.reshape(-1, 3)
         low, size = p.min(0), np.ptp(p, 0)
-        self.h = h or max((size.prod() / VOXELS) ** (1 / 3), FINEST)
-        n = np.ceil(size / self.h - 1e-6).astype(int)
+        self.h = h or max((size.prod() / BOX) ** (1 / 3), (mesh.cm3 * 1e3 / FULL) ** (1 / 3), size.max() / LONGEST, FINEST)
+        n = np.ceil(size / self.h - 1e-6).clip(1)
+        if n.prod() > MOST:
+            raise PartError(f"voxels of {self.h:g} mm are too small for this part: it would take {n.prod():.0e} of them")
+        n = n.astype(int)
         self.lo = low - (n * self.h - size) / 2
         t = (mesh.t - self.lo) / self.h * CUT - 0.5
         full, self.doubt = inside(t, n * CUT), 0.0
@@ -63,6 +71,15 @@ class Voxels:
             self.doubt = ((votes == 1) | (votes == 2)).sum() / max(full.sum(), 1)
         share = full.reshape(n[0], CUT, n[1], CUT, n[2], CUT).mean((1, 3, 5), dtype=np.float32)
         self.share = np.where(share > 0, share.clip(LITTLE), 0)
+        if (share > 0).sum() < FEWEST:
+            raise PartError(f"the part is too small, {' x '.join(f'{s:.3g}' for s in size)} mm. An STL file is read in mm: if it was made in inches "
+                            "or metres, scale it by 25.4 or by 1000 first")
+        skin = finer(mesh.t, 1.5 * self.h)
+        way, area = facing(skin)
+        deep = np.floor((skin.mean(1) - WALL * self.h * way - self.lo) / self.h * CUT).astype(int)
+        within = ((deep >= 0) & (deep < full.shape)).all(1)
+        within[within] = full[tuple(deep[within].T)]
+        self.thin = area[~within].sum() / area.sum()
 
     def nodes(self, t):
         """The nodes (corners of voxels) nearest to the surface of the triangles t, as a mask."""

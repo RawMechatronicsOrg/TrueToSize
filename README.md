@@ -90,14 +90,14 @@ that exist only on our printer.
 
 [`print-orientation/`](print-orientation/) answers another question: which way up should a part be printed? It takes an STL file, the faces where
 the part is held and loaded, and the direction of the force. For every position it works out how hard the load pulls the layers apart and how
-much support the part takes, and offers the best trade-offs. It is a calculation: no part has been tested to failure yet.
+much support the part takes, offers up to three of them and suggests one. It is a calculation: no part has been tested to failure yet.
 
 ```
 cd print-orientation
 python orient.py examples/hook.json
 ```
 
-![A hook in the three offered positions](print-orientation/docs/hook-ways.png)
+![A hook in the two offered positions](print-orientation/docs/hook-ways.png)
 
 ## What is where
 
