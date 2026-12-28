@@ -2,9 +2,12 @@
 
 The layers part when they are pulled along the build direction n: the pull at a point is n.S.n of the stress S there. But only what is
 stretched across the layers is pulled apart. Where a face is glued to something stiff the plastic cannot get thinner as it is drawn out:
-that leaves a stress to the side without any stretch. So the lesser of n.S.n and of what the stretch along n would take alone counts.
+that leaves a stress to the side without any stretch. So the lesser of n.S.n and of what the stretch along n would take alone counts, each
+summed over all loads.
 """
 from concurrent.futures import ThreadPoolExecutor
+from functools import reduce
+from itertools import product
 
 import numpy as np
 
@@ -40,27 +43,27 @@ def directions(sides):
 class Layers:
     """The stressed plastic, ready to be asked how hard its layers are pulled apart in any direction."""
 
-    def __init__(self, sig, share, clamped, swing):
-        """sig (cases, 6, voxels of share > 0): stress of the plastic; share: plastic in the voxels that take part; clamped: the ones at the
-        held and pulled faces, where the glued edge is a singular line of the model."""
+    def __init__(self, loads, sig, share, clamped):
+        """sig: for each load the stress of the plastic in its cases (cases, 6, voxels of share > 0); share: plastic in the voxels that take
+        part; clamped: the ones at the held and pulled faces, where the glued edge is a singular line of the model."""
         use = share > 0
         judged = ~clamped[use]
-        self.sig, self.full, self.p = sig[..., judged], share[use][judged], np.argwhere(use)[judged].astype(np.float32)
-        self.sum, self.swing = self.sig[:, :3].sum(1), swing
+        self.loads, self.ends = loads, np.cumsum([len(s) for s in sig])[:-1]
+        self.sig, self.full, self.p = np.concatenate(sig)[..., judged], share[use][judged], np.argwhere(use)[judged].astype(np.float32)
+        self.sum = self.sig[:, :3].sum(1)
 
     def pull(self, n):
         """The hardest pull between layers along n at every voxel; pressed together is 0."""
         x, y, z = n
         g = np.array([x * x, y * y, z * z, 2 * x * y, 2 * y * z, 2 * z * x], np.float32) @ self.sig
-        e = (1 + NU) * g - NU * self.sum                            # what the stretch along n would take alone
-        if self.swing == "any":                                     # the cases are forces along x, y, z: the worst direction adds them up
-            return np.minimum(np.linalg.norm(g, axis=0), np.linalg.norm(e, axis=0))
-        ahead = np.minimum(g[0], e[0])
-        return (np.maximum(ahead, -np.maximum(g[0], e[0])) if self.swing == "both" else ahead).clip(0)
+        g = np.stack([g, (1 + NU) * g - NU * self.sum], 1)          # and what the stretch along n would take alone: (cases, 2, voxels)
+        each = [[load.worst(way * part) for way in ((1, -1) if load.both else (1,))] for load, part in zip(self.loads, np.split(g, self.ends))]
+        # a load that goes there and back does so without regard to the others: every combination may come
+        return reduce(np.maximum, (sum(ways).min(0) for ways in product(*each))).clip(0)
 
     def risk(self, n):
         """How easily the layers part along n: the pull of the worst layer, where that layer is pulled. What else of the part lies as high does
-        not make it stronger. MPa for a force of 1 N."""
+        not make it stronger. MPa."""
         t = self.pull(n)
         z = self.p @ n.astype(np.float32)
         layer = ((z - z.min()) / LAYER + 0.02).astype(int)          # a little more, so that no rounding splits a flat row of voxels

@@ -8,6 +8,7 @@ import numpy as np
 import elastic
 import orient
 from judge import Bench, Layers, lie
+from loads import Load
 from mesh import Mesh, PartError, facing, read_stl, write_stl
 from orient import stressed, turned
 from picture import BOX
@@ -29,10 +30,28 @@ def turning(sides, *outline):
     return Mesh(np.array([t for p, q, r, s in quads for t in ((p, q, r), (p, r, s))]))
 
 
-def bench(mesh, hold, pull, force, h, swing="one"):
-    grid = Voxels(mesh, h)
-    share, clamped, sig, _ = stressed(grid, mesh.pick(hold), mesh.pick(pull), force, swing)
-    return Bench(mesh, Layers(sig, share, clamped, swing), h)
+def load(mesh, pull, **given):
+    return Load({"pull": [pull], **given}).on(mesh)
+
+
+def layers(mesh, grid, hold, *loads):
+    share, clamped, sig, _ = stressed(grid, mesh.pick(hold), loads)
+    return Layers(loads, sig, share, clamped)
+
+
+def bench(mesh, hold, pull, force, h, **more):
+    return Bench(mesh, layers(mesh, Voxels(mesh, h), hold, load(mesh, pull, force=force, **more)), h)
+
+
+def section(grid, share, sig, z):
+    """Force and torque that the plastic above the height z, a middle of voxels, puts on what is below: the torque about the point 0, 0, z."""
+    carried = np.zeros((6, *share.shape))
+    carried[:, share > 0] = sig * share[share > 0]
+    k = round((z - grid.lo[2]) / grid.h - 0.5)
+    f = carried[[5, 4, 2], :, :, k] * grid.h ** 2                                   # xx yy zz xy yz zx
+    x, y = (grid.lo[a] + (np.arange(share.shape[a]) + 0.5) * grid.h for a in (0, 1))
+    x, y = np.meshgrid(x, y, indexing="ij")
+    return f.sum((1, 2)), np.array([(y * f[2]).sum(), -(x * f[2]).sum(), (x * f[1] - y * f[0]).sum()])
 
 
 def fails(work):
@@ -54,9 +73,9 @@ def test_bar_pulled_along_its_length():
 
 def test_force_through_a_section():
     mesh = Mesh(np.concatenate([box((0, 0, 0), (10, 10, 30)), box((10, 0, 20), (40, 10, 30))]))      # a bracket of two boxes
-    share, _, sig, _ = stressed(Voxels(mesh, 1.0), mesh.pick((5, 5, 0)), mesh.pick((40, 5, 25)), (0.6, 0, -0.8))
+    share, _, sig, _ = stressed(Voxels(mesh, 1.0), mesh.pick((5, 5, 0)), [load(mesh, (40, 5, 25), force=(0.6, 0, -0.8))])
     carried = np.zeros((6, *share.shape))
-    carried[:, share > 0] = sig[0] * share[share > 0]
+    carried[:, share > 0] = sig[0][0] * share[share > 0]
     # xx yy zz xy yz zx: through the plate z = 10 goes the whole force, and through the plate x = 25 as well
     assert np.allclose(carried[[5, 4, 2], :, :, 10].sum((1, 2)), (0.6, 0, -0.8), atol=2e-3)
     assert np.allclose(carried[[0, 3, 5], 25].sum((1, 2)), (0.6, 0, -0.8), atol=2e-3)
@@ -65,10 +84,10 @@ def test_force_through_a_section():
 def test_cantilever():
     length, side = 80.0, 8.0
     mesh = Mesh(box((0, 0, 0), (length, side, side)))
-    *_, shift = stressed(Voxels(mesh, 1.0), mesh.pick((0, 4, 4)), mesh.pick((length, 4, 4)), (0, 0, -1))
+    *_, (shift,) = stressed(Voxels(mesh, 1.0), mesh.pick((0, 4, 4)), [load(mesh, (length, 4, 4), force=(0, 0, -1))])
     bend = length ** 3 / 3 / elastic.E / (side ** 4 / 12)
     shear = 1.2 * length / (elastic.E / 2 / (1 + elastic.NU)) / side ** 2
-    assert abs(-shift[2, 0] / (bend + shear) - 1) < 0.03, (shift, bend + shear)
+    assert abs(-shift[0, 2] / (bend + shear) - 1) < 0.03, (shift, bend + shear)
 
 
 def test_neck_on_a_wide_plate():
@@ -87,10 +106,110 @@ def test_thin_tab():
     risk = []
     for thick in (1.6, 4):
         mesh = Mesh(np.concatenate([box((-15, -15, 0), (15, 15, 6)), box((-thick / 2, -6, 6), (thick / 2, 6, 31))]))
-        b = bench(mesh, (10, 10, 0), (0, 0, 31), (1, 0, 0), 0.4, "both")
+        b = bench(mesh, (10, 10, 0), (0, 0, 31), (1, 0, 0), 0.4, both=True)
         risk.append(b.layers.risk(np.array([0, 0, 1.0])))
     # by hand the stress in the surface goes with 1 / thickness^2
     assert risk[0] > 3 * risk[1], risk
+
+
+def test_torque_on_a_rod():
+    """By hand the shear in a round rod is T r / J, square to the radius."""
+    rod = turning(96, (0, 0), (6, 0), (6, 40), (0, 40))
+    grid = Voxels(rod, 0.5)
+    twist = load(rod, (1, 1, 40), torque=(0, 0, 1), newton_metres=1)
+    share, clamped, sig, _ = stressed(grid, rod.pick((1, 1, 0)), [twist])
+    force, torque = section(grid, share, sig[0][0], 20.25)
+    assert np.allclose(force, 0, atol=0.01) and np.allclose(torque, (0, 0, 1000), atol=15), (force, torque)
+    place = grid.lo + (np.argwhere(share > 0) + 0.5) * grid.h
+    x, y, z = place[inner := (np.hypot(*place[:, :2].T) < 5) & (abs(place[:, 2] - 20) < 5)].T
+    J = np.pi * 6 ** 4 / 2
+    by_hand = 1000 / J * np.array([0 * x, 0 * x, 0 * x, 0 * x, x, -y])
+    assert abs(sig[0][0][:, inner] - by_hand).max() < 0.03 * by_hand.max()
+    # layers at 45 degrees to the axis are pulled as hard as that shear, those along and across it are not
+    judged = Layers([twist], sig, share, clamped)
+    slanted, across, along = (judged.pull(np.array(n) / np.linalg.norm(n)).max() for n in ((0, 1, 1), (0, 1, 0), (0, 0, 1)))
+    assert abs(slanted / (1000 * 5.75 / J) - 1) < 0.03 and max(across, along) < 0.05 * slanted, (slanted, across, along)
+
+
+def post(*loads):
+    """A post of 10 x 10 x 60 with an arm in the middle, held at its foot. Loads are on its top, or on the end of the arm."""
+    mesh = Mesh(np.concatenate([box((-5, -5, 0), (5, 5, 60)), box((5, -5, 25), (20, 5, 35))]))
+    grid = Voxels(mesh, 1.0)
+    loads = [load(mesh, {"top": (1, 1, 60), "arm": (20, 1, 31)}[where], **given) for where, given in loads]
+    return grid, loads, *stressed(grid, mesh.pick((1, 1, 0)), loads)
+
+
+def test_loads_on_different_faces():
+    """By hand: what is above a section, or out on the arm, loads it, with its lever."""
+    grid, (top, arm), share, clamped, sig, _ = post(("top", {"force": (1, 0, 0), "newtons": 5}), ("arm", {"force": (0, 0, -1), "newtons": 10}))
+    total = sig[0][0] + sig[1][0]
+    for z, force, torque in ((45.5, (5, 0, 0), (0, 5 * 14.5, 0)), (15.5, (5, 0, -10), (0, 5 * 44.5 + 10 * 20, 0))):
+        f, t = section(grid, share, total, z)
+        assert np.allclose(f, force, atol=0.02) and np.allclose(t, torque, rtol=0.03, atol=0.1), (z, f, t)
+    assert np.allclose(top.at, (0, 0, 60)) and np.allclose(arm.at, (20, 0, 30))
+    # the ends of the arm and of the post do not count, whichever load is there; the middle does
+    ends = np.array([(0.2, 0.2, 0.2), (0.2, 0.2, 59.8), (19.8, 0.2, 30.2), (0.2, 0.2, 30.2)])
+    assert clamped[tuple(((ends - grid.lo) / grid.h).astype(int).T)].tolist() == [True, True, True, False]
+
+
+def test_loads_on_two_pieces():
+    """Two parts in one file, each held and loaded on its own: neither feels the load of the other."""
+    mesh = Mesh(np.concatenate([box((0, 0, 0), (10, 10, 20)), box((20, 0, 0), (30, 10, 20))]))
+    grid = Voxels(mesh, 1.0)
+    share, _, sig, _ = stressed(grid, mesh.pick_all([(5, 5, 0), (25, 5, 0)]), [load(mesh, (x, 5, 20), force=(1, 0, 0)) for x in (5, 25)])
+    left = np.argwhere(share > 0)[:, 0] < 15
+    assert left.sum() == (~left).sum() == 2000 and abs(sig[0][0][:, ~left]).max() == abs(sig[1][0][:, left]).max() == 0
+    assert np.allclose(sig[0][0][:, left], sig[1][0][:, ~left], atol=1e-4)
+
+
+def test_loads_add_up():
+    """Two forces on a face are one, and a force that acts far away is one in the middle with a torque."""
+    way, middle, far = np.array([3, 0, -4]), np.array([0, 0, 60]), np.array([10, -40, 75])
+    *_, sig, _ = post(("top", {"force": (1, 0, 0), "newtons": 3}), ("top", {"force": (0, 0, -1), "newtons": 4}),
+                      ("top", {"force": way, "newtons": 5}), ("top", {"force": way, "newtons": 5, "at": far}),
+                      ("top", {"torque": (turn := np.cross(far - middle, way)), "newton_metres": np.linalg.norm(turn) / 1000}))
+    x, z, one, away, twist = (s[0] for s in sig)
+    assert abs(x + z - one).max() < 1e-3 * abs(one).max()
+    assert abs(one + twist - away).max() < 1e-3 * abs(away).max() and abs(twist).max() > 0.3 * abs(one).max()
+
+
+def test_there_and_back():
+    """Loads that go there and back do so on their own: the worst of all combinations counts."""
+    _, loads, share, clamped, sig, _ = post(("top", {"force": (0.2, 0.1, 1), "newtons": 9}),
+                                            ("arm", {"force": (0, 1, 0.3), "newtons": 3, "both": True}),
+                                            ("top", {"force": (1, 0, 0.4), "newtons": 1, "both": True}))
+    straight = [Load({"pull": [[0, 0, 0]], "force": [0, 0, 1]})]
+    for n in np.array([(0, 0, 1), (0.6, 0, 0.8), (0, 1, 0)]):
+        by_hand = [Layers(straight, [sig[0] + a * sig[1] + b * sig[2]], share, clamped).pull(n) for a in (1, -1) for b in (1, -1)]
+        assert np.allclose(Layers(loads, sig, share, clamped).pull(n), np.max(by_hand, 0), atol=1e-5 * np.max(by_hand))
+
+
+def cap(spread, leans=40, turns=90):
+    """Many directions that lean up to spread degrees from the first axis."""
+    lean, turn = np.meshgrid(np.radians(np.linspace(0, spread, leans)), np.arange(turns) * 2 * np.pi / turns)
+    return np.stack([np.cos(lean), np.sin(lean) * np.cos(turn), np.sin(lean) * np.sin(turn)], -1).reshape(-1, 3)
+
+
+def test_worst_direction():
+    g = np.random.default_rng(3).standard_normal((3, 400))
+    for spread, reach in ((0, 0), (5, 5), (40, 40), (85, 85), (90, 180)):           # 90 stands for all directions, not for half of them
+        worst = Load({"pull": [0, 0, 0], "force": [0, 0, 1], "spread": spread}).worst(g)
+        assert (abs(worst - (cap(reach) @ g).max(0)) < 3e-3 * np.linalg.norm(g, axis=0)).all(), spread
+
+
+def test_cone():
+    """A force that may lean pulls the layers as hard as the worst of many straight ones, and harder the further it may lean."""
+    way, steps = (0.8, 0, -0.6), (0, 1, 15, 30, 90)
+    rim = Load({"pull": [0, 0, 0], "force": way}).axes.T @ cap(30, 4, 20).T
+    _, loads, share, clamped, sig, _ = post(*(("top", {"force": way, "spread": s}) for s in steps), ("top", {"force": (0, 1, 0), "spread": 90}),
+                                            *(("top", {"force": d}) for d in rim.T))
+    for n in np.array([(0, 0, 1), (0.6, 0, 0.8), (0.48, 0.6, 0.64)]):
+        pull = [Layers([load], [s], share, clamped).pull(n) for load, s in zip(loads, sig)]
+        straight, little, some, cone, every, again = pull[:6]
+        single, tiny = np.max(pull[6:], 0), 2e-3 * every.max()
+        assert abs(little - straight).max() < 0.02 * every.max() and abs(every - again).max() < tiny
+        assert all((more > less - tiny).all() for less, more in ((straight, some), (some, cone), (cone, every)))
+        assert (cone > single - tiny).all() and abs((cone ** 2).sum() / (single ** 2).sum() - 1) < 0.02, (cone ** 2).sum() / (single ** 2).sum()
 
 
 def test_supports_of_a_table():
@@ -147,27 +266,60 @@ def test_open_mesh():
     assert holed.open and grid.doubt < 0.02 and abs(grid.share.sum() / 1e3 - 28.9) < 0.3, grid.doubt
 
 
-def test_wrong_input():
+def test_wrong_part():
     apart = Mesh(np.concatenate([box((0, 0, 0), (10, 10, 10)), box((20, 0, 0), (30, 10, 10))]))
-    grid, left, right = Voxels(apart, 1.0), apart.pick((0, 5, 5)), apart.pick((30, 5, 5))
-    said = [fails(lambda: stressed(grid, left, right, (0, 0, 1))),
-            fails(lambda: stressed(grid, left, left, (0, 0, 1))),
+    grid, left = Voxels(apart, 1.0), apart.pick((0, 5, 5))
+    near, far, held = (load(apart, (x, 5, 5), force=(0, 0, 1)) for x in (10, 30, 0))
+    up, down, aside = (load(apart, (10, 5, 5), force=(0, 0, z), **more) for z, more in ((1, {}), (-1, {}), (-1, {"at": (10, 6, 5)})))
+    said = [fails(lambda: stressed(grid, left, [far])),
+            fails(lambda: stressed(grid, left, [near, far])),                       # one of two is on a loose piece
+            fails(lambda: stressed(grid, left, [held])),
+            fails(lambda: stressed(grid, left, [up, down])),
             fails(lambda: apart.pick((0, 0, 500))),
             fails(lambda: read_stl(__file__)),
             fails(lambda: Voxels(Mesh(box((0, 0, 0), (2.4, 1.2, 0.2))))),               # inches
             fails(lambda: Voxels(apart, 0.001))]
-    good = {"stl": "a.stl", "hold": [0, 5, 5], "pull": [[30, 5, 5]], "force": [0, 0, 1]}
+    stressed(grid, left, [up, aside])                                               # the same forces 1 mm apart are a torque
+    stressed(grid, left, [up, down, load(apart, (5, 5, 10), force=(0, 0, 1))])      # and one more leaves something to carry
+    print("   ", "\n    ".join(said))
+
+
+def test_wrong_setup():
+    force, torque = {"pull": [[30, 5, 5]], "force": [0, 0, 1]}, {"pull": [[30, 5, 5]], "torque": [0, 0, 1]}
+    good, said = {"stl": "a.stl", "hold": [0, 5, 5], "loads": [force]}, []
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "setup.json"
 
-        def read(**changed):
+        def read(*words, **changed):
             file.write_text(json.dumps({**good, **changed}))
-            return orient.read_setup(orient.arguments([str(file)]))
+            return orient.read_setup(orient.arguments([str(file), *words]))
+
+        def wrong(*loads):
+            said.append(fails(lambda: read(loads=list(loads))))
 
         assert read()["hold"].tolist() == [[0, 5, 5]]                               # one point without the inner brackets
-        for wrong in ({"hold": [[0, 5]]}, {"pull": [[1, 2, 3], [4, 5]]}, {"pull": "here"}, {"force": "down"}, {"force": [0, -1]},
-                      {"force": [0, 0, 0]}, {"force": [float("nan"), 0, 1]}, {"hold": []}, {"swing": "round"}, {"stl": 5}):
-            said.append(fails(lambda: read(**wrong)))
+        for value in ({"hold": [[0, 5]]}, {"hold": []}, {"stl": 5}, {"loads": []}, {"loads": force}, {"loads": None}):
+            said.append(fails(lambda: read(**value)))
+        for value in ({"pull": [[1, 2, 3], [4, 5]]}, {"pull": "here"}, {"pull": []}, {"force": "down"}, {"force": [0, -1]}, {"force": [0, 0, 0]},
+                      {"force": [float("nan"), 0, 1]}, {"torque": [0, 0, 1]}, {"newtons": 0}, {"newtons": "20"}, {"newtons": float("inf")},
+                      {"spread": 91}, {"spread": -1}, {"spread": True}, {"both": 1}, {"at": [1, 2]}, {"at": [[1, 2, 3], [4, 5, 6]]},
+                      {"swing": "both"}):
+            wrong({**force, **value})
+        wrong({"pull": [[30, 5, 5]]})
+        wrong("down")
+        wrong({**torque, "spread": 20})
+        wrong({**torque, "newtons": 3})
+        wrong({**force, "newtons": 20}, torque)                                     # two loads need to be weighed
+        wrong(force, {**torque, "newton_metres": 3})
+        one, two = read(loads=[{**force, "newtons": 20}, {**torque, "newton_metres": 3}])["loads"]
+        assert not one.turns and two.turns and one.size == 20 and two.size == 3000 and np.allclose(two.axes[0], (0, 0, 1))
+        # the command line gives one load, instead of all those in the file
+        only, = read("--pull", "-22,0,32", "--force", "-1,0,-1", "--spread", "20", "--both", "--at", "-30,0,32", loads=[force, torque])["loads"]
+        assert only.spread == 20 and only.both and only.place.tolist() == [[-30, 0, 32]] and np.allclose(only.axes[0] * 2 ** 0.5, (-1, 0, -1))
+        assert read("--pull", "-22,0,32", "--torque", "-1,0,0")["loads"][0].turns
+        said.append(fails(lambda: read("--spread", "20")))
+    for example in HERE.glob("examples/*.json"):
+        assert orient.read_setup(orient.arguments([str(example)]))["stl"].exists()
     print("   ", "\n    ".join(said))
 
 

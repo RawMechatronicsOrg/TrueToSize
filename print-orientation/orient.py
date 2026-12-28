@@ -1,10 +1,10 @@
 """Which way up to print a part: how well the layers hold under its load and how much support it takes, for every build direction.
 
     python orient.py examples/hook.json
-    python orient.py part.stl --hold -1.2,20.25,14 --hold -1.2,-15.75,14 --pull -22,0,32 --force 0,0,-1
+    python orient.py part.stl --hold -1.2,20.25,14 --hold -1.2,-15.75,14 --pull -22,0,32 --force 0,0,-1 --spread 20
 
-A point on a face stands for the whole face. The offered ways are printed as a table; the chart, a picture of the part on the plate and an
-STL file for each way, turned as it should be printed, go to the folder out.
+A point on a face stands for the whole face. Several loads at once need a setup file. The offered ways are printed as a table; the chart, a picture
+of the part on the plate and an STL file for each way, turned as it should be printed, go to the folder out.
 """
 import argparse
 import json
@@ -18,6 +18,7 @@ from scipy import ndimage
 import elastic
 import picture
 from judge import Bench, Layers
+from loads import Load, balanced, points
 from mesh import Mesh, PartError, facing, frame, read_stl, write_stl
 from voxels import WALL, Voxels, corners, working
 
@@ -44,21 +45,10 @@ def length(text):
     return float(text)
 
 
-def points(value, name):
-    """One point or a list of them, as an array (points, 3)."""
-    try:
-        p = np.atleast_2d(np.array(value, float))
-    except (ValueError, TypeError):
-        p = np.zeros(0)
-    if p.ndim != 2 or p.shape[1] != 3 or not np.isfinite(p).all():
-        raise PartError(f"{name} must be a point like [1, 0, -2.5] or a list of such points, not {json.dumps(value)}")
-    return p
-
-
 def arguments(words):
     joined = []
     for word in words:                                              # argparse takes a value like -3,0,4 for an option
-        if joined and joined[-1] in ("--hold", "--pull", "--force", "--up"):
+        if joined and joined[-1] in ("--hold", "--pull", "--force", "--torque", "--at", "--up"):
             joined[-1] += "=" + word
         else:
             joined.append(word)
@@ -67,7 +57,10 @@ def arguments(words):
     p.add_argument("--hold", type=vector, action="append", metavar="X,Y,Z", help="a point on a face that is held; repeat it for more faces")
     p.add_argument("--pull", type=vector, action="append", metavar="X,Y,Z", help="a point on a face that carries the load")
     p.add_argument("--force", type=direction, metavar="X,Y,Z", help="direction of the force, any length")
-    p.add_argument("--swing", choices=("one", "both", "any"), help="the force acts that way only, that way and back, or in any direction")
+    p.add_argument("--torque", type=direction, metavar="X,Y,Z", help="a torque about this axis instead of a force, right-handed")
+    p.add_argument("--spread", type=float, metavar="DEGREES", help="the force may lean so far to any side; 90 stands for any direction at all")
+    p.add_argument("--both", action="store_true", default=None, help="the force acts the opposite way as well")
+    p.add_argument("--at", type=vector, metavar="X,Y,Z", help="where the force acts, if not in the middle of its faces")
     p.add_argument("--up", type=direction, action="append", metavar="X,Y,Z", help="also judge this build direction; may be repeated")
     p.add_argument("--voxel", type=length, metavar="MM", help="side of a voxel; if left out, up to about 120 000 of them make up the part")
     p.add_argument("--out", type=Path, default=Path("out"), help="folder for the results")
@@ -81,39 +74,46 @@ def read_setup(args):
         setup["stl"] = args.file.parent / setup["stl"]
     except (ValueError, KeyError, TypeError) as e:
         raise PartError(f"{args.file} is not a setup file: {e!r}")
-    setup.update({key: value for key in ("hold", "pull", "force", "swing") if (value := getattr(args, key)) is not None})
-    setup.setdefault("swing", "one")
-    if setup["swing"] not in ("one", "both", "any"):
-        raise PartError("swing must be one, both or any")
+    load = {key: value for key in ("pull", "force", "torque", "spread", "both", "at") if (value := getattr(args, key)) is not None}
+    setup.update({key: value for key, value in (("hold", args.hold), ("loads", load and [load])) if value})
     if not setup.get("hold"):
         raise PartError("nothing is held: give at least one point on a held face (hold)")
-    if not setup.get("pull"):
-        raise PartError("nothing is loaded: give at least one point on a face that carries the load (pull)")
-    if setup["swing"] == "any":
-        setup["force"] = [1, 0, 0]
-    if "force" not in setup:
-        raise PartError("the force has no direction (force)")
-    setup.update({key: points(setup[key], key) for key in ("hold", "pull", "force")})
-    if len(setup["force"]) != 1 or not setup["force"].any():
-        raise PartError("force must be one direction like [0, 0, -1], and not 0")
+    if not setup.get("loads"):
+        raise PartError("nothing is loaded: give at least one load, a face (pull) and a force or a torque on it")
+    if not isinstance(setup["loads"], list):
+        raise PartError('loads must be a list like [{"pull": [[-22, 0, 32]], "force": [0, 0, -1]}]')
+    several = len(setup["loads"]) > 1
+    setup["loads"] = [Load(given, f"load {i}" if several else "the load", not several) for i, given in enumerate(setup["loads"], 1)]
+    setup["hold"] = points(setup["hold"], "hold")
     return setup
 
 
-def stressed(grid, held, pulled, force, swing="one"):
-    """The part under its load. held, pulled: triangles. Returns the plastic in the voxels that take part, which of them are at the held and pulled
-    faces, their stress for each case, and the shift of the pulled faces."""
-    fixed, moved = grid.nodes(held), grid.nodes(pulled)
-    if (fixed & moved).sum() > min(fixed.sum(), moved.sum()) / 2:
-        raise PartError("a face is both held and loaded")
-    fixed &= ~moved
-    on = working(grid.share, fixed, moved)
-    if not on.any():
-        raise PartError("the held and the loaded faces are not joined by the part")
-    share = np.where(on, grid.share, 0)
-    about = np.average(pulled.mean(1), axis=0, weights=facing(pulled)[1]) - grid.lo
-    forces = np.eye(3) if swing == "any" else [np.array(force) / np.linalg.norm(force)]
-    conn, xyz, u = elastic.solve(share, grid.h, fixed, moved, about, forces)
-    return share, corners(fixed | moved) > 0, elastic.stress(conn, u, grid.h), u[moved[tuple(xyz.T)]].mean(0)
+def stressed(grid, held, loads):
+    """The part under its loads. held: triangles. Returns the plastic in the voxels that take part, which of them are at the held and pulled faces,
+    and for every load the stress and the shift of its faces in each of its cases.
+
+    The faces of one load move together as one stiff piece, and those of the others are free meanwhile: what the loads do adds up."""
+    fixed, on, sets, found = grid.nodes(held), False, {}, {}
+    for load in loads:
+        moved = grid.nodes(load.faces)
+        if (fixed & moved).sum() > min(fixed.sum(), moved.sum()) / 2:
+            raise PartError(f"a face of {load.name} is held as well")
+        joined = working(grid.share, fixed & ~moved, moved)
+        if not joined.any():
+            raise PartError(f"the held faces and those of {load.name} are not joined by the part")
+        on |= joined
+        sets.setdefault(moved.tobytes(), (moved, []))[1].append(load)               # loads on the same faces are solved together
+    if all(balanced(some) for _, some in sets.values()):
+        raise PartError("the loads cancel each other out, nothing is left for the part to carry")
+    share, clamped = np.where(on, grid.share, 0), corners(np.any([fixed, *(moved for moved, _ in sets.values())], 0)) > 0
+    for moved, some in sets.values():
+        about = some[0].middle
+        cases = [load.wrenches(about) for load in some]
+        conn, xyz, u = elastic.solve(share, grid.h, fixed & ~moved, moved, about - grid.lo, np.concatenate(cases))
+        sig, shift = elastic.stress(conn, u, grid.h), u[moved[tuple(xyz.T)]].mean(0).T
+        ends = np.cumsum([len(w) for w in cases])[:-1]
+        found.update(zip(some, zip(np.split(sig, ends), np.split(shift, ends))))
+    return share, clamped, *zip(*(found[load] for load in loads))
 
 
 def turned(t, up):
@@ -137,24 +137,24 @@ def main():
     if grid.thin > THIN:
         print(f"warning: {100 * grid.thin:.0f} % of the surface belongs to walls thinner than {WALL * grid.h:.1f} mm, less than {WALL} voxels. "
               "That is too few to tell how such a wall bends: a smaller --voxel is more exact")
-    held, pulled = (np.concatenate([mesh.pick(p) for p in setup[key]]) for key in ("hold", "pull"))
-    share, clamped, sig, _ = stressed(grid, held, pulled, setup["force"][0], setup["swing"])
+    held, loads = mesh.pick_all(setup["hold"]), [load.on(mesh) for load in setup["loads"]]
+    share, clamped, sig, _ = stressed(grid, held, loads)
     left = 1 - share.sum() / grid.share.sum()
     if left > 0.001:
         print(f"warning: {100 * left:.1f} % of the part hangs together with no held and loaded face and is left out of the strength")
-    bench = Bench(mesh, Layers(sig, share, clamped, setup["swing"]), grid.h)
+    bench = Bench(mesh, Layers(loads, sig, share, clamped), grid.h)
     ways = {**bench.ways, **{f"asked-{i}": bench.way(np.array(up) / np.linalg.norm(up)) for i, up in enumerate(args.up or [], 1)}}
 
-    name = setup["stl"].stem
-    area = [facing(np.unique(t, axis=0))[1].sum() for t in (held, pulled)]
-    print(f"{name}: {mesh.cm3:.1f} cm3, voxels of {grid.h:.2f} mm; held {area[0]:.0f} mm2, loaded {area[1]:.0f} mm2\n")
+    name = args.file.stem
+    held_area, *areas = (f"{facing(t)[1].sum():.0f}" for t in (held, *(load.faces for load in loads)))
+    print(f"{name}: {mesh.cm3:.1f} cm3, voxels of {grid.h:.2f} mm; held {held_area} mm2, loaded {' + '.join(areas)} mm2\n")
     print("way               layers    supports   brim   build direction")
     for key, way in ways.items():
         print(f"{picture.label(key, None):16s}  {way['layers']:4.0f} %  {way['support']:6.1f} cm3   {'yes' if way['brim'] else 'no':4s}  "
               + " ".join(f"{x + 0:6.3f}" for x in way["up"].round(3)) + ("   suggested" if key == bench.best else ""))
     args.out.mkdir(parents=True, exist_ok=True)
     picture.chart(args.out / f"{name}-chart.png", bench, ways, name)
-    picture.positions(args.out / f"{name}-ways.png", bench, ways, held, pulled, name)
+    picture.positions(args.out / f"{name}-ways.png", bench, ways, held, np.concatenate([load.faces for load in loads]), name)
     for key, way in ways.items():
         write_stl(args.out / f"{name}-{key}.stl", turned(mesh.t, way["up"]))
     print(f"\nwritten to {args.out}: {name}-chart.png, {name}-ways.png, " + ", ".join(f"{name}-{key}.stl" for key in ways))

@@ -82,9 +82,9 @@ class Level:
         return x
 
 
-def solve(share, h, held, pulled, about, forces):
-    """The displacement of all nodes for unit forces (cases, 3) that act on the pulled nodes at the point about, given like the grid from its corner.
-    share: plastic in the voxels that take part. Returns conn, xyz as in stiffness() and u (nodes, 3, cases)."""
+def solve(share, h, held, pulled, about, wrenches):
+    """The displacement of all nodes for loads on the pulled nodes. wrenches (cases, 6): force, and torque about the point about, which is given
+    like the grid from its corner; share: plastic in the voxels that take part. Returns conn, xyz as in stiffness() and u (nodes, 3, cases)."""
     voxel = np.argwhere(share > 0)
     grid = np.array(share.shape) + 1
     flat, conn = np.unique(np.ravel_multi_index((voxel[:, None] + CORNERS).reshape(-1, 3).T, grid), return_inverse=True)
@@ -92,7 +92,8 @@ def solve(share, h, held, pulled, about, forces):
     held, pulled = held[tuple(xyz.T)], pulled[tuple(xyz.T)]
     free = np.flatnonzero(~held & ~pulled)
     stiff = np.flatnonzero(pulled)
-    x, y, z = ((xyz[stiff] * h - about) / (h * max(grid))).T         # turns in a unit that makes them as large as the shifts
+    arm = h * max(grid)                                             # turns in a unit that makes them as large as the shifts
+    x, y, z = ((xyz[stiff] * h - about) / arm).T
     o = 0 * x
     turn = np.stack([o, z, -y, -z, o, x, y, -x, o], 1).reshape(-1, 3, 3)
     rigid = np.stack([np.broadcast_to(np.eye(3), turn.shape), turn], 1).reshape(-1, 3, 3)
@@ -121,8 +122,8 @@ def solve(share, h, held, pulled, about, forces):
         return x + l.smooth(r - l.A @ x)
 
     A = levels[0].A if levels else A
-    b = np.zeros((A.shape[0], len(forces)))
-    b[-6:-3] = np.transpose(forces)
+    b = np.zeros((A.shape[0], len(wrenches)))
+    b[-6:] = (wrenches / [1, 1, 1, arm, arm, arm]).T
     x, r, p, old = 0 * b, b.copy(), 0, 1
     for _ in range(200):
         z = cycle(r)
@@ -135,7 +136,7 @@ def solve(share, h, held, pulled, about, forces):
             break
     else:
         raise RuntimeError("the solver did not settle")
-    return conn, xyz, (C @ x).reshape(-1, 3, len(forces))
+    return conn, xyz, (C @ x).reshape(-1, 3, len(wrenches))
 
 
 def stress(conn, u, h):

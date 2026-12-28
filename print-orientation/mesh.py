@@ -174,6 +174,10 @@ class Mesh:
         far[facing(t)[0] @ self.n[first] <= 0] = np.inf                             # the other side of a thin wall
         return t[far <= max(SPOT * self.diagonal, far.min())]
 
+    def pick_all(self, points):
+        """The faces that several points stand for, each triangle once."""
+        return np.unique(np.concatenate([self.pick(p) for p in points]), axis=0)
+
     def sides(self):
         """Build directions in which the part stands on a flat side of its convex hull, the largest side first."""
         p = self.t.reshape(-1, 3)
