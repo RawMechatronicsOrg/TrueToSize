@@ -45,6 +45,7 @@ python generators/pa_lines.py --printer bambu-h2d
 To read the K values the printer keeps (Bambu Studio shows them under Calibration, Flow Dynamics):
 
 ```
+pip install -r requirements-bambu.txt
 python generators/bambu_pa.py --ip 192.168.1.50 --filament "PETG HF"
 ```
 
@@ -62,12 +63,15 @@ The tests leave all of that out, so before each one:
 - Load the filament from the printer's screen and purge it. The test prints with whatever is in the nozzle.
 - On the H2D, H2D Pro, H2C and X2D, the test prints with the nozzle that is active, the one you loaded last. The tests
   stay in the area both nozzles reach.
-- Send the `.gcode` with Bambu Studio (open it, then Print, which only sends it) or copy it to the printer's storage,
-  and start it on the screen. Bambu Studio warns that plain G-code is not checked as a 3MF file is: that is expected.
+- Send the `.gcode` with Bambu Studio (it has no menu entry for G-code: drag the file onto the plate, then Print, which
+  only sends it) or copy it to the printer's storage, and start it on the screen. Bambu Studio warns that plain G-code
+  is not checked as a 3MF file is: that is expected.
 
-These start lines are copied from Bambu Studio, but no Bambu printer has printed them yet: read the start of the G-code
-and stay near the printer until the first lines are down. The A1 mini's bed is too small for the combined sheet and
-the temperature plate at their default sizes.
+These start lines are copied from Bambu Studio. So far only the pressure advance test has been printed, on an H2D with
+the right nozzle, and scanned: homing, the bed mesh and the first layer worked, and `score_pa.py` read the scan. The
+other Bambu printers and the other tests have not been printed yet: read the start of the G-code and stay near the
+printer until the first lines are down. The A1 mini's bed is too small for the combined sheet and the temperature plate
+at their default sizes.
 
 ## 2. Print, in this order
 
