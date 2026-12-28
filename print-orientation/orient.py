@@ -74,7 +74,12 @@ def read_setup(args):
         setup["stl"] = args.file.parent / setup["stl"]
     except (ValueError, KeyError, TypeError) as e:
         raise PartError(f"{args.file} is not a setup file: {e!r}")
+    for key in setup:
+        if key not in ("stl", "hold", "loads"):
+            raise PartError(f"{args.file} cannot have {json.dumps(key)}, only stl, hold and loads")
     load = {key: value for key in ("pull", "force", "torque", "spread", "both", "at") if (value := getattr(args, key)) is not None}
+    if load and setup.get("loads") and not ("pull" in load and ("force" in load or "torque" in load)):
+        raise PartError("these options describe one whole load, which replaces all the loads in the file: give --pull and --force or --torque as well")
     setup.update({key: value for key, value in (("hold", args.hold), ("loads", load and [load])) if value})
     if not setup.get("hold"):
         raise PartError("nothing is held: give at least one point on a held face (hold)")

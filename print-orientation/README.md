@@ -68,8 +68,9 @@ face that makes up more than 40 % of the surface only a spot around the point is
 or a CAD program shows them. The first line of the output and the colours in `*-ways.png` tell which faces were taken: look at them before you
 believe the rest.
 
-The same can be kept in a setup file, and there a part can have several loads. This is `examples/hook-two-loads.json`: 20 N hang on the arm and may
-swing by 20° to any side, and something knocks against the tip with 3 N, from the left or from the right.
+The part, the held faces and the loads can also be kept in a setup file, and there a part can have several loads. `--up`, `--voxel` and `--out` are
+given on the command line. This is `examples/hook-two-loads.json`: 20 N hang on the arm and may swing by 20° to any side, and something knocks
+against the tip with 3 N, from the left or from the right.
 
 ```json
 {
@@ -162,7 +163,7 @@ has 29 to 32 % of that strength, on its back 22 to 25 %. With 1.0 mm another pos
 |---|---|---|---|---|
 | `hook` | four screw holes | upper side of the arm | down | on its side 100 %, 11.2 cm³ of supports; on its back 23 %, 4.1 cm³ |
 | `hook-two-loads` | four screw holes | upper side of the arm; front of the tip | 20 N down, up to 20° to any side; 3 N from the left or right | on its side 100 %, 11.2 cm³; on its back 37 %, 4.1 cm³ |
-| `sensor-mount` | the pads of the three feet | the slots in the hub | any direction | tilted 100 %, 5.6 cm³; tilted a little differently 97 %, 0.8 cm³ |
+| `sensor-mount` | the pads of the three feet | the slots in the hub | any direction | tilted 100 %, 5.6 cm³; tilted a little differently 98 %, 0.8 cm³ |
 | `bar-mount` | the inside of the taper | four bolt holes of the fork | sideways and back, up to 20° to any side | one position is best in both, 22.4 cm³ |
 
 The knock from the side pulls apart the layers of the hook that is printed on its side, so its lead over the other position gets smaller.

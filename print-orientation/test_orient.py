@@ -101,6 +101,13 @@ def test_neck_on_a_wide_plate():
     assert abs(b.ways["strong"]["up"][2]) < 0.3
 
 
+def test_strongest_is_the_measure():
+    """The other rows are compared with the strongest offered way as it is printed, also where that is the lower end of a tried direction."""
+    mesh = Mesh(read_stl(HERE / "examples/hook.stl"))
+    b = bench(mesh, (-1.2, 20.25, 14), (-22, 0, 32), (0, 0, -1), 1.4)
+    assert abs(b.ways["strong"]["layers"] - 100) < 1e-6 and all(way["layers"] < 100 for name, way in b.ways.items() if name != "strong"), b.ways
+
+
 def test_thin_tab():
     """A tab that is bent back and forth is weaker the thinner it is."""
     risk = []
@@ -317,7 +324,11 @@ def test_wrong_setup():
         only, = read("--pull", "-22,0,32", "--force", "-1,0,-1", "--spread", "20", "--both", "--at", "-30,0,32", loads=[force, torque])["loads"]
         assert only.spread == 20 and only.both and only.place.tolist() == [[-30, 0, 32]] and np.allclose(only.axes[0] * 2 ** 0.5, (-1, 0, -1))
         assert read("--pull", "-22,0,32", "--torque", "-1,0,0")["loads"][0].turns
-        said.append(fails(lambda: read("--spread", "20")))
+        for words in (("--spread", "20"), ("--force", "0,1,0"), ("--pull", "1,2,3", "--both")):
+            said.append(fails(lambda: read(*words)))
+            assert "one whole load" in said[-1]
+        for value in ({"voxel": 1.2}, {"up": [0, 0, 1]}):
+            said.append(fails(lambda: read(**value)))
     for example in HERE.glob("examples/*.json"):
         assert orient.read_setup(orient.arguments([str(example)]))["stl"].exists()
     print("   ", "\n    ".join(said))

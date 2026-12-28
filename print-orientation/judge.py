@@ -131,7 +131,9 @@ class Bench:
             use = use & (side | ~near | (risk[k] >= BETTER * risk))
         some = np.flatnonzero(use)
         k = some[steps(risk[some] / risk[some].min(), self.support[some], mesh.cm3)]
-        self.least, self.strength = risk[k[0]], 100 * risk[k[0]] / risk
+        # the layers of the opposite end are cut from its own bottom, so the strongest way is judged once more as it will lie
+        self.least = max(layers.risk(self.up[k[0]]), self.none)
+        self.strength = 100 * self.least / risk
         self.ways = {name: self.way(self.up[k[i]]) for name, i in offers(risk[k] / risk[k[0]], self.support[k]).items()}
         self.best = min(self.ways, key=lambda name: (1 + TWICE * self.ways[name]["support"] / mesh.cm3) / self.ways[name]["layers"])
 
