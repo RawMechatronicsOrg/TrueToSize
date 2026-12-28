@@ -123,8 +123,8 @@ has 29 to 32 % of that strength, on its back 22 to 25 %. With 1.0 mm another pos
 - Only the pull across the layers counts. Shear between them does not.
 - Supports are an estimate. Your slicer may need more or less, and it is up to you whether they can be taken out.
 - A position that stands on an edge or on small feet is offered if the numbers allow it. If you do not trust it, judge the nearest flat side with `--up`.
-- A face is taken whole. On the bar mount the taper runs smoothly into the two cheeks of the fork, so they count as held too. With only the taper held
-  the same two positions are offered, but the one with the fewest supports has 50 % instead of 22 %.
+- A face is taken whole. The outside of the taper on the bar mount runs smoothly into the two cheeks of the fork, so a point there holds the cheeks
+  too. The example is held by the inside of the taper instead.
 - Walls thinner than three voxels do not bend as they should. The program warns when they make up more than 10 % of the surface.
 - Results within ten percent of each other are equal.
 
@@ -134,7 +134,7 @@ has 29 to 32 % of that strength, on its back 22 to 25 %. With 1.0 mm another pos
 |---|---|---|---|
 | `hook` | four screw holes | upper side of the arm | down |
 | `sensor-mount` | the pads of the three feet | the slots in the hub | any direction |
-| `bar-mount` | the taper | four bolt holes of the fork | sideways and back |
+| `bar-mount` | the inside of the taper | four bolt holes of the fork | sideways and back |
 
 The browser version has the same three parts with the same loads. It cannot read setup files. One run took 12 to 15 seconds on a desktop
 computer with nothing else to do, and up to 35 on a busy one.
